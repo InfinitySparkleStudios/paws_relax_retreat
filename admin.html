@@ -218,6 +218,19 @@ legend{font-weight:700;padding:0 6px}
     <div id="detBody" style="display:flex;flex-direction:column;gap:12px"></div>
   </div>
 </div>
+<div class="overlay" id="payBox" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="payTitle">
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><div><h2 id="payTitle">💰 Payment received</h2><p class="muted" id="paySub"></p></div><button class="btn ghost" id="payClose">Close</button></div>
+    <p class="muted">For money that came in without the client tapping “I've paid” – a Yoco / card payment link, EFT or cash. Check it in your Yoco app or bank first. It is confirmed straight away and goes into the ledger.</p>
+    <div class="row">
+      <label>Amount received (R)<input id="payAmt" type="number" min="0.01" step="any" inputmode="decimal"></label>
+      <label>Date received<input id="payDate" type="date"></label>
+      <label>How<select id="payHow"><option value="card">Card (Yoco / pay link)</option><option value="eft">EFT / cash</option></select></label>
+    </div>
+    <div class="actions"><button class="btn primary" id="paySave">Record &amp; confirm payment</button></div>
+    <p class="msg" id="payMsg"></p>
+  </div>
+</div>
 <div class="overlay" id="photoBox" hidden>
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="phTitle">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><div><h2 id="phTitle"></h2><p class="muted" id="phSub"></p></div><button class="btn ghost" id="phClose">Close</button></div>
@@ -352,10 +365,11 @@ async function loadBookings(){
     <td>${esc(b.client_name)}<br><span class="muted">${esc(b.phone||"")}</span></td><td class="wrap">${esc(b.dog_names||"")}</td>
     <td>${esc(b.check_in||"")}</td><td>${esc(b.check_out||"")}</td><td class="num">${R(b.total)}</td><td class="num">${R(b.paid_to_date)}</td>
     <td class="num">${R(b.balance)}</td><td><span class="pill ${/cancel|declin/i.test(b.status)?"bad":b.balance<=0?"ok":/not received/.test(b.status)?"bad":""}">${esc(b.status)}</span></td>
-    <td><button class="btn primary" data-details="${b.id}" style="padding:6px 10px">🐶 Details</button> <button class="btn honey" data-photos="${b.id}" style="padding:6px 10px">📷 Photos</button> ${/cancel|declin/i.test(b.status)?"":`<button class="btn ghost" data-cancel="${b.id}" data-ref="${esc(b.ref)}" data-kind="${b.booking_type==="extension"&&/requested/.test(b.status)?"declined":"cancelled"}" style="padding:6px 10px">${b.booking_type==="extension"&&/requested/.test(b.status)?"Decline":"Cancel"}</button>`}</td></tr>`).join("")
+    <td><button class="btn primary" data-details="${b.id}" style="padding:6px 10px">🐶 Details</button> <button class="btn honey" data-photos="${b.id}" style="padding:6px 10px">📷 Photos</button>${!/cancel|declin/i.test(b.status)&&Number(b.balance)>0?` <button class="btn ghost" data-pay="${b.id}" style="padding:6px 10px">💰 Payment received</button>`:""} ${/cancel|declin/i.test(b.status)?"":`<button class="btn ghost" data-cancel="${b.id}" data-ref="${esc(b.ref)}" data-kind="${b.booking_type==="extension"&&/requested/.test(b.status)?"declined":"cancelled"}" style="padding:6px 10px">${b.booking_type==="extension"&&/requested/.test(b.status)?"Decline":"Cancel"}</button>`}</td></tr>`).join("")
     : '<tr><td colspan="11" class="muted">No bookings yet.</td></tr>';
   $("bkRows").querySelectorAll("[data-photos]").forEach(x=>x.onclick=()=>openPhotos(data.find(b=>b.id===x.dataset.photos)));
   $("bkRows").querySelectorAll("[data-details]").forEach(x=>x.onclick=()=>openDetails(x.dataset.details));
+  $("bkRows").querySelectorAll("[data-pay]").forEach(x=>x.onclick=()=>openPay(data.find(b=>b.id===x.dataset.pay)));
   document.querySelectorAll("[data-cancel]").forEach(btn=>btn.onclick=async()=>{
     if(btn.dataset.sure!=="1"){ btn.dataset.sure="1"; btn.textContent="Tap again to confirm"; return; }
     btn.disabled=true;
@@ -508,7 +522,7 @@ async function loadCalendar(){
   const [y,m]=calMonth.split("-").map(Number);
   const first=`${calMonth}-01`, last=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10);
   const [{data:bk,error}, {data:st}] = await Promise.all([
-    sb.from("paws_bookings").select("id, photo_token, ref, booking_type, client_name, phone, dog_names, dogs, check_in, check_out, daycare_days, daycare_kind, status")
+    sb.from("paws_bookings").select("id, photo_token, ref, booking_type, client_name, phone, dog_names, dogs, check_in, check_out, daycare_days, daycare_kind, status, total, paid_to_date, balance")
       .lte("check_in", last).gte("check_out", first).limit(1000),
     sb.from("paws_settings").select("value").eq("key","max_dogs").maybeSingle()]);
   if(error) return msg("Could not load the calendar: "+error.message, true);
@@ -542,9 +556,10 @@ function showDay(d){
     ${list.length? `<div class="table"><table><thead><tr><th>Ref</th><th>Dogs</th><th>Client</th><th>Stay</th><th>Status</th></tr></thead><tbody>${list.map(b=>`<tr>
       <td><b>${esc(b.ref)}</b></td><td class="wrap">${esc(b.dog_names||"")}</td><td>${esc(b.client_name)}<br><span class="muted">${esc(b.phone||"")}</span></td>
       <td>${type[b.booking_type]||b.booking_type}${b.daycare_kind?" ("+b.daycare_kind+")":""}<br><span class="muted">${b.booking_type==="daycare"?"":esc(b.check_in)+" → "+esc(b.check_out)}${b.check_in===d&&b.booking_type!=="daycare"?" · arrives":""}</span></td>
-      <td><span class="pill">${esc(b.status)}</span><br><button class="btn primary" data-details="${b.id}" style="padding:6px 10px;margin-top:6px">🐶 Details</button> <button class="btn honey" data-photos="${b.id}" style="padding:6px 10px;margin-top:6px">📷 Photos</button></td></tr>`).join("")}</tbody></table></div>`:'<p class="muted">No dogs booked.</p>'}`;
+      <td><span class="pill">${esc(b.status)}</span><br><button class="btn primary" data-details="${b.id}" style="padding:6px 10px;margin-top:6px">🐶 Details</button> <button class="btn honey" data-photos="${b.id}" style="padding:6px 10px;margin-top:6px">📷 Photos</button>${!/cancel|declin/i.test(b.status)&&Number(b.balance)>0?` <button class="btn ghost" data-pay="${b.id}" style="padding:6px 10px;margin-top:6px">💰 Payment received</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:'<p class="muted">No dogs booked.</p>'}`;
   $("calDay").querySelectorAll("[data-photos]").forEach(x=>x.onclick=()=>openPhotos(list.find(b=>b.id===x.dataset.photos)));
   $("calDay").querySelectorAll("[data-details]").forEach(x=>x.onclick=()=>openDetails(x.dataset.details));
+  $("calDay").querySelectorAll("[data-pay]").forEach(x=>x.onclick=()=>openPay(list.find(b=>b.id===x.dataset.pay)));
   document.querySelectorAll(".cal-day.on").forEach(x=>x.classList.remove("on"));
   const el=document.querySelector(`.cal-day[data-d="${d}"]`); if(el) el.classList.add("on");
 }
@@ -633,6 +648,27 @@ let phBooking=null;
 const photoUrl = path => sb.storage.from("paws-photos").getPublicUrl(path).data.publicUrl;
 function appLink(){ return location.href.split("#")[0].split("?")[0].replace(/admin\.html$/,""); }
 function waNum(p){ let d=String(p||"").replace(/\D/g,""); if(d.startsWith("0")) d="27"+d.slice(1); return d.length>=10?d:""; }
+/* ---------- payment received (card link, EFT or cash without "I've paid") ---------- */
+let payB=null;
+function openPay(b){
+  if(!b) return; payB=b;
+  $("paySub").textContent=`${b.ref} · ${b.client_name||""} · ${b.dog_names||""} · total ${R(b.total)}, paid ${R(b.paid_to_date)}, balance ${R(b.balance)}`;
+  $("payAmt").value=Number(b.balance)>0?Number(b.balance):""; $("payDate").value=today(); $("payHow").value="card";
+  $("payMsg").textContent=""; $("payMsg").className="msg"; $("paySave").disabled=false; $("payBox").hidden=false;
+}
+$("payClose").onclick=()=>{ $("payBox").hidden=true; };
+$("payBox").addEventListener("click",e=>{ if(e.target.id==="payBox") $("payBox").hidden=true; });
+$("paySave").onclick=async()=>{
+  const amt=parseFloat($("payAmt").value); if(!(amt>0)){ $("payMsg").textContent="Fill in the amount received."; $("payMsg").className="msg err"; return; }
+  if(amt>Number(payB.balance)+0.005 && !confirm(`${R(amt)} is more than the balance of ${R(payB.balance)}. Record it anyway?`)) return;
+  busy($("paySave"),true);
+  const {data:r,error}=await sb.rpc("paws_record_payment",{p_ref:payB.ref,p_amount:amt,p_date:$("payDate").value||null,p_method:$("payHow").value});
+  if(error){ busy($("paySave"),false); $("payMsg").textContent="Could not record it: "+error.message; $("payMsg").className="msg err"; return; }
+  $("payMsg").className="msg";
+  $("payMsg").innerHTML=`<span class="pill ok">Recorded ${R(amt)}</span> ${r&&r.balance>0?"Balance "+R(r.balance)+".":"Paid in full."} It's in the ledger. `+
+    (r&&r.receiptLink?`<a class="btn honey" href="${r.receiptLink}" target="_blank" rel="noopener">Send receipt on WhatsApp</a>`:"");
+  loadBookings(); loadCalendar(); loadLedger();
+};
 async function openPhotos(b){
   if(!b) return; phBooking=b;
   $("phTitle").textContent="📷 "+(b.dog_names||"Photos"); $("phSub").textContent=`${b.ref} · ${b.client_name||""}`;
